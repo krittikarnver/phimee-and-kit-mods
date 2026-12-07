@@ -45,7 +45,7 @@ Checked on Kit's machine (Rex 1.0.1): the status text in a pane matched the Bash
 
 - `plugins/kit-update/scripts/reload-all.sh` (+ its header comment), `pane-lib.sh` if a shared helper fits there.
 - `plugins/kit-update/scripts/reload-all.test.sh`: a fake `rex` and cases for each rule above.
-- `plugin.json` version 0.3.0 → 0.4.0 and description; `commands/reload.md`, `commands/all.md`; README kit-update section; repo `CLAUDE.md` test line (`KIT_UPDATE_REX_BIN`).
+- `plugin.json` version 0.3.0 → 0.4.0 (its description, like the marketplace one, names only `all` and `restart`, so it stays); `commands/reload.md`, `commands/all.md`; README kit-update section; repo `CLAUDE.md` test line (`KIT_UPDATE_REX_BIN`).
 - Website: the kit-update line in `Tools.astro` ("tmux หรือ herdr-core"), a separate PR.
 
 ## Left to the builder
