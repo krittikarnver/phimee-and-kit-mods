@@ -1,6 +1,6 @@
 # kit-update: `/kit-update:restart` ใน Rex — design
 
-> 7 ธ.ค. 2569 · สถานะ: ร่าง รอกิตอนุมัติ
+> 7 ธ.ค. 2569 · สถานะ: กิตอนุมัติ (7 ธ.ค. 2569 14:09)
 > ส่วนที่ไม่ได้เขียนไว้ที่นี่ให้ทำตาม [restart design](2026-10-22-kit-update-restart-design.md) และ [herdr-core design](2026-11-05-kit-update-herdr-core-design.md) ทั้งหมด ได้แก่ลำดับขั้นของ worker, lock, คำขอ handoff และการอ่านคำตอบ
 
 ## ทำไม
