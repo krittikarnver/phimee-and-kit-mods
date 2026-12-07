@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kit-update restart — restart every Claude Code session in tmux or herdr-core once it is idle,
+# kit-update restart — restart every Claude Code session in tmux, herdr-core or Rex once it is idle,
 # each one starting a fresh context from a handoff it writes first.
 #
 # This script only takes the snapshot and starts the worker. restart-worker.sh does the
@@ -15,13 +15,17 @@
 #        hc:   the program in front of a terminal (hc get), when it has a session file here and
 #              is a child of the terminal's own shell. hc is asked only while herdr-core is
 #              already running: any hc command would start it.
+#        rex:  the program in front of a terminal block (block call process), when it has a session
+#              file here and its parent is an interactive bash or zsh. Rex is asked only with
+#              autostart off (rex_call): any rex command would start a server.
 #      The session that runs this script is found up its parent chain; it goes last.
-#   3. write the snapshot to restart.lock/state.<token> and start the worker: a herdr-core
-#      terminal of its own (hc run) unless this runs in tmux or herdr-core is not up, else a
-#      detached tmux session, where `bash restart-worker.sh <state file>` is typed.
+#   3. write the snapshot to restart.lock/state.<token> and start the worker: in tmux when this
+#      runs in tmux; else a tab in this Rex session (rex run) when this runs in a Rex pane; else a
+#      herdr-core terminal of its own (hc run) when herdr-core is up; else a detached tmux session,
+#      where `bash restart-worker.sh <state file>` is typed.
 #   4. print who will restart, who is skipped and why, and where the worker and log are.
 #
-# Skipped at the snapshot: a tmux pane that runs Claude through a wrapper, an hc terminal with
+# Skipped at the snapshot: a tmux pane that runs Claude through a wrapper, an hc terminal or Rex pane with
 # something else in front than a Claude Code of this config (a tmux client: the tmux side covers
 # it), Claude as the terminal's own program or under a parent that is not its shell, or under a
 # shell that is not an interactive bash or zsh (nothing to relaunch in), no live process on a
@@ -84,7 +88,13 @@ tsv() {
   printf '%s\n' "$out"
 }
 
-entry() { if [[ "$1" == tmux ]]; then echo "$4 (tmux $3)"; else echo "$4 (hc $2)"; fi; } # MUX PANE LABEL NAME
+entry() { # MUX PANE LABEL NAME
+  case $1 in
+    tmux) echo "$4 (tmux $3)" ;;
+    hc) echo "$4 (hc $2)" ;;
+    *) echo "$4 (rex $3 ${2: -6})" ;;
+  esac
+}
 skip() { SKIPPED+=("$1 — $2"); }
 # Why session SID has no single live process, from pid_for_sid's status RC (2: more than one).
 no_pid() { # RC SID
@@ -138,7 +148,7 @@ rm -f "$LOCK/owner.$TOKEN"
 ((rc == 0)) || { rmdir "$LOCK" 2>/dev/null; fail "could not write $LOCK/owner"; } # rmdir: only if still empty
 
 # 2. snapshot
-ROWS=() LIST=() SKIPPED=() issuer=0 have_tmux= have_hc=
+ROWS=() LIST=() SKIPPED=() issuer=0 have_tmux= have_hc= have_rex= my_label=
 ANC=" $(ancestors $$ | tr '\n' ' ')"
 
 if panes=$(tm list-panes -a -F '#{pane_id}	#{session_name}:#{window_index}.#{pane_index}	#{pane_pid}' 2>/dev/null); then
@@ -180,8 +190,30 @@ if hc_up && terms=$(hc_call ls --json 2>/dev/null); then
     | [.address, ((.where | select(. != "")) // ((.cwd // "") | split("/") | last))] | join("\u001f")' <<<"$terms")
 fi
 
-if [[ -z "$have_tmux$have_hc" ]]; then
-  echo "No tmux or herdr-core server — restart each Claude Code session yourself."
+if sessions=$(rex_call ls --json 2>/dev/null); then
+  have_rex=1
+  while IFS=$'\x1f' read -r s label; do
+    [[ -n "$s" ]] || continue
+    blocks=$(rex_call block ls -s "$s" --json 2>/dev/null) || continue
+    while IFS= read -r b; do
+      [[ -n "$b" ]] || continue
+      [[ "$b" == "${REX_BLOCK:-}" ]] && my_label=$label
+      proc=$(rex_call block call -s "$s" -b "$b" process 2>/dev/null) || continue
+      IFS=$'\x1f' read -r child cl front dir < <(jq -r '[.child.pid, .foreground.pid, .foreground.name,
+        ((.foreground.cwd // "") | split("/") | last)] | map(. // "" | tostring) | join("\u001f")' <<<"$proc" 2>/dev/null)
+      [[ "$front" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$front" == claude ]] || continue # not Claude Code (a tmux client: the tmux side covers it)
+      shown=$(entry rex "$b" "$label" "${dir:-claude}")
+      is_claude "$cl" || { skip "$shown" "the program in front is not a Claude Code of this config ($front)"; continue; }
+      [[ "$cl" != "$child" ]] || { skip "$shown" "Claude is the pane's program: no shell to relaunch in"; continue; }
+      sh=$(proc_field "$cl" ppid)
+      shell_ok "$(proc_field "$sh" args)" || { skip "$shown" "its shell is not an interactive bash or zsh ($(proc_field "$sh" args))"; continue; }
+      add rex "$b" "$label" "$cl" "$sh" '' "${dir:-claude}"
+    done < <(jq -r '.blocks[]? | select(.creator_name == "com.superlogical.terminal") | .block_id' <<<"$blocks" 2>/dev/null)
+  done < <(jq -r '.sessions[]? | [.session_id, (.label // "")] | join("\u001f")' <<<"$sessions" 2>/dev/null)
+fi
+
+if [[ -z "$have_tmux$have_hc$have_rex" ]]; then
+  echo "No tmux, herdr-core or Rex server — restart each Claude Code session yourself."
   exit 0
 fi
 if ((${#ROWS[@]} == 0)); then
@@ -190,9 +222,13 @@ if ((${#ROWS[@]} == 0)); then
   exit 0
 fi
 
-# 3. state, then the worker: in tmux when the caller is in tmux (an hc tab's HC_TERMINAL_ID outlives its core and
-# rides into the tmux it started, so it says nothing there), else in herdr-core when it is up, else in tmux
-if [[ -z "${TMUX:-}" && -n "$have_hc" ]]; then wmux=hc; else wmux=tmux; fi
+# 3. state, then the worker: in tmux when the caller is in tmux (an hc tab's HC_TERMINAL_ID and a Rex pane's REX_BLOCK
+# ride into the tmux started from them, so they say nothing there), else a tab in the caller's Rex session when it runs
+# in a Rex pane, else in herdr-core when it is up, else in tmux
+if [[ -n "${TMUX:-}" ]]; then wmux=tmux
+elif [[ -n "${REX_BLOCK:-}" && -n "$have_rex" ]]; then wmux=rex
+elif [[ -n "$have_hc" ]]; then wmux=hc
+else wmux=tmux; fi
 st="$LOCK/state.$TOKEN"
 { printf 'config\t%s\nsocket\t%s\nmux\t%s\n' "$CFG" "$SOCK" "$wmux"; printf '%s\n' "${ROWS[@]}"; } >"$st.tmp" \
   && mv -f "$st.tmp" "$st" || fail "could not write $st"
@@ -203,11 +239,15 @@ fi
 
 t=$(hhmmss "$(ku_now)")
 worker=kit-update-restart-$t n=1 # the worker of an earlier run may still be there
-if [[ "$wmux" == hc ]]; then
+# hc run's program gets herdr-core's environment and rex run's the login shell's, not ours: pass what the worker
+# needs, and TMUX_TMPDIR to find our tmux server
+wenv=("PATH=$PATH")
+for v in LANG "${!LC_@}" TMUX_TMPDIR; do [[ -n "${!v:-}" ]] && wenv+=("$v=${!v}"); done
+if [[ "$wmux" == rex ]]; then # no search for a free name: Rex labels may repeat
+  run_detached rex_call run -s "$REX_BLOCK" --focus=false --keep-open --label "$worker" -c "$KU_DIR" \
+    -- env "${wenv[@]}" bash "$here/restart-worker.sh" "$st" || fail "rex run failed"
+elif [[ "$wmux" == hc ]]; then
   while hc_call get "$worker" >/dev/null 2>&1 && ((n++ < 9)); do worker=kit-update-restart-$t-$n; done
-  # run's program gets herdr-core's environment, not ours: pass what the worker needs, and TMUX_TMPDIR to find our tmux server
-  wenv=("PATH=$PATH")
-  for v in LANG "${!LC_@}" TMUX_TMPDIR; do [[ -n "${!v:-}" ]] && wenv+=("$v=${!v}"); done
   run_detached hc_call run --bg --no-parent --name "$worker" --cwd "$KU_DIR" -- env "${wenv[@]}" bash "$here/restart-worker.sh" "$st" \
     || fail "hc run failed"
 else
@@ -224,7 +264,9 @@ echo "Restarting ${#LIST[@]} session(s) when idle:"
 printf '  - %s\n' "${LIST[@]}"
 print_skipped
 if ((issuer)); then echo "This session: in the snapshot, goes last"; else echo "This session: not found — restart it yourself"; fi
-if [[ "$wmux" == hc ]]; then
+if [[ "$wmux" == rex ]]; then
+  echo "Worker: $worker (a tab in Rex session ${my_label:-?} · stop: Ctrl-C there, or close the tab)"
+elif [[ "$wmux" == hc ]]; then
   echo "Worker: $worker (watch: hc attach $worker · stop: Ctrl-C there, or hc kill $worker · when done: hc rm $worker)"
 else
   echo "Worker: $worker"

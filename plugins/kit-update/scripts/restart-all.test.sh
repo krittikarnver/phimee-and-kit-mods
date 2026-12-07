@@ -156,6 +156,30 @@ cat >"$FAKE/bin/pgrep" <<'EOF'
 # fake pgrep for herdr-core: found (0) with $FAKE/core-up, else 1
 [[ -f "$FAKE/core-up" ]]
 EOF
+cat >"$FAKE/bin/rex" <<'EOF'
+#!/bin/bash
+# fake rex: calls logged to $FAKE/rex-calls; reads stdin unless it is a terminal (rex send does); exit 4 (no server)
+# while $FAKE/rex-down exists. A pane call without both -s and -b logs MISSING and exits 1.
+echo "$*" >>"$FAKE/rex-calls"
+[[ -t 0 ]] || cat >/dev/null
+[[ -f "$FAKE/rex-down" ]] && exit 4
+opt() { local want=$1; shift; while (($#)); do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
+s=$(opt -s "$@") b=$(opt -b "$@") l=$(opt --label "$@")
+[[ "$1" == --autostart=false ]] && shift
+pane() { [[ -n "$s" && -n "$b" ]] || { echo MISSING >>"$FAKE/rex-calls"; exit 1; }; }
+case "$1 ${2:-}" in
+  "ls --json") cat "$FAKE/rex-sessions" ;;
+  "block ls") cat "$FAKE/rex-blocks-$s" 2>/dev/null ;;
+  "block call") pane
+    case "${!#}" in
+      process) cat "$FAKE/rex-proc-$b" 2>/dev/null ;;
+    esac ;;
+  run*) # run -s S --focus=false --keep-open --label L -c DIR -- PROGRAM...: Rex starts PROGRAM itself, here it is only recorded
+    [[ ! -f "$FAKE/fail-launch" ]] || exit 1
+    while (($#)) && [[ "$1" != -- ]]; do shift; done
+    echo "$l ${*:2}" >>"$FAKE/ran"; echo '{"window_id":"window:w","block_ids":["block:w"]}' ;;
+esac
+EOF
 cat >"$FAKE/react" <<'EOF'
 #!/bin/bash
 # fake Claude in pane $1 answering request $2 the way the first line of $FAKE/scenario-$1 says (handoff
@@ -183,6 +207,7 @@ EOF
 mkdir -p "$FAKE/cbin"
 # a hc on PATH is the real one: nothing here may reach it
 printf '#!/bin/bash\necho "$*" >>"$FAKE/real-hc-called"\nexit 1\n' >"$FAKE/cbin/hc"
+printf '#!/bin/bash\necho "$*" >>"$FAKE/real-rex-called"\nexit 1\n' >"$FAKE/cbin/rex" # nor the real rex
 cat >"$FAKE/cbin/claude" <<'EOF'
 #!/bin/bash
 # fake claude: --version, or a new Claude in pane $KIT_FAKE_PANE started by its shell $KIT_FAKE_PARENT (- : as the
@@ -199,9 +224,9 @@ else fake_proc "$new" "$sh" "$new" "$new" "ttys$old" claude; proc_set "$sh" 4 "$
 echo "$new" >"$FAKE/claude-$pane"
 life "$pane" dialog || fake_session "$new" "S$new" "$2" idle "$PWD"
 EOF
-chmod +x "$FAKE"/bin/* "$FAKE/react" "$FAKE/cbin/claude" "$FAKE/cbin/hc"
-unset HC_TERMINAL_ID TMUX TMUX_PANE # the multiplexer this test runs in must not leak into the runs below
-export FAKE CLAUDE_CONFIG_DIR="$FAKE/cfg" PATH="$FAKE/cbin:$PATH" \
+chmod +x "$FAKE"/bin/* "$FAKE/react" "$FAKE/cbin/claude" "$FAKE/cbin/hc" "$FAKE/cbin/rex"
+unset HC_TERMINAL_ID TMUX TMUX_PANE REX_BLOCK REX_SESSION REX_SERVER # the multiplexer this test runs in must not leak into the runs below
+export FAKE CLAUDE_CONFIG_DIR="$FAKE/cfg" PATH="$FAKE/cbin:$PATH" KIT_UPDATE_REX_BIN="$FAKE/bin/rex" \
   KIT_UPDATE_TMUX_BIN="$FAKE/bin/tmux" KIT_UPDATE_HC_BIN="$FAKE/bin/hc" KIT_UPDATE_SCREEN_BIN="$FAKE/bin/screen" \
   KIT_UPDATE_PGREP_BIN="$FAKE/bin/pgrep" KIT_UPDATE_PS_BIN="$FAKE/bin/ps" KIT_UPDATE_CLOCK_BIN="$FAKE/bin/clock" KIT_UPDATE_SLEEP_BIN="$FAKE/bin/sleep"
 
@@ -411,10 +436,11 @@ reset_world() {
   rm -rf "${CFG:?}/sessions" "${CFG:?}/projects" "${KU_DIR:?}" "${FAKE:?}"/{panes,tmux-calls,ran,tmux-sessions,fail-launch,hook-list-panes,hook-ps} \
     "${FAKE:?}"/{terms,terms.new,hget-*,hc-calls,hc-env,hook-hc-*} \
     "${FAKE:?}"/{warp,hook-sleep,screen-*,noscreen-*,mode-*,claude-*,scenario-*,asked-*,prompted-*,pasted-*} \
-    "${FAKE:?}"/{life-*,shell-*,dead-*,roe-*,panepid-*,refuse-*,argv-*,cwd-*,hook-set-option,running,sleeping,fifo,pwned*,x,armed}
+    "${FAKE:?}"/{life-*,shell-*,dead-*,roe-*,panepid-*,refuse-*,argv-*,cwd-*,hook-set-option,running,sleeping,fifo,pwned*,x,armed} \
+    "${FAKE:?}"/{rex-*,sent-rex,typed-*}
   mkdir -p "$CFG/sessions"
   : >"$FAKE/procs"
-  touch "$FAKE/core-up"
+  touch "$FAKE/core-up" "$FAKE/rex-down" # Rex is down unless a test brings it up
 }
 ra() { /bin/bash "$here/restart-all.sh" 2>&1; }
 ra_as() { # PPID: run restart-all.sh as a process the fake ps knows, whose parent is PPID (exec keeps the pid)
@@ -443,7 +469,7 @@ launches() { cat "$FAKE/ran" 2>/dev/null | wc -l | tr -d ' '; }
 
 reset_world
 out=$(ra)
-grep -q 'No tmux or herdr-core server' <<<"$out" && [[ ! -e "$LOCK" ]]; check "no server: says so, no lock left" $?
+grep -q 'No tmux, herdr-core or Rex server' <<<"$out" && [[ ! -e "$LOCK" ]]; check "no server: says so, no lock left" $?
 
 # One world for the snapshot rules: hc terminals t1-t13 (t6: hc get fails; t10, t11 and m1/t3 are not Claude, not live,
 # remote), tmux panes %1-%9 on server 130.
@@ -541,6 +567,64 @@ term t1 '' 100 101 claude-code live /x/omega # where "": the cwd folder is the l
 out=$(ra)
 [[ "$(row 101 | cut -f4)" == omega ]]; check "label falls back to the cwd folder" $?
 
+# Rex: what rex block call process prints for block B, and the Claude in block rex101 of session s2 (Personal):
+# Claude 341 under -zsh 340 under login 339, its Bash tool shell 342 runs the script.
+rex_proc() { # BLOCK CHILD_PID FG_PID FG_NAME CWD
+  printf '{"child":{"pid":%s},"foreground":{"pid":%s,"name":"%s","cwd":"%s"}}\n' "$2" "$3" "$4" "$5" >"$FAKE/rex-proc-$1"
+}
+rex_claude() {
+  rm -f "$FAKE/rex-down"
+  [[ -f "$FAKE/rex-sessions" ]] || echo '{"sessions":[{"session_id":"s2","label":"Personal"}]}' >"$FAKE/rex-sessions"
+  echo '{"blocks":[{"block_id":"block:rex101","creator_name":"com.superlogical.terminal"}]}' >"$FAKE/rex-blocks-s2"
+  fake_proc 339 1 339 339 ttys341 'login -pf user'; fake_proc 340 339 340 341 ttys341 -zsh
+  fake_proc 341 340 341 341 ttys341 'claude --name rb'; fake_session 341 S341 rb idle /x/rb
+  fake_proc 342 341 342 341 ttys341 "/bin/zsh -c source $CFG/shell-snapshots/snapshot-zsh-1-x.sh && eval 'bash restart-all.sh'"
+  rex_proc block:rex101 339 341 2.1.309 /x/rb
+}
+# One world for the Rex snapshot rules: session s1 (a label with spaces and :) with terminal blocks rex001-rex007 and
+# a viewer rex008, session s2 with rex101. No hc terminals, no tmux.
+reset_world
+echo '{"sessions":[{"session_id":"s1","label":"Work : main"},{"session_id":"s2","label":"Personal"}]}' >"$FAKE/rex-sessions"
+{ printf '{"blocks":['
+  for n in 001 002 003 004 005 006 007; do printf '{"block_id":"block:rex%s","creator_name":"com.superlogical.terminal"},' "$n"; done
+  printf '{"block_id":"block:rex008","creator_name":"com.superlogical.viewer"}]}\n'
+} >"$FAKE/rex-blocks-s1"
+rex_claude
+fake_proc 299 1 299 299 ttys301 'login -pf user'; fake_proc 300 299 300 301 ttys301 -zsh # rex001: under a login shell
+fake_proc 301 300 301 301 ttys301 'claude --name ra'; fake_session 301 S301 ra idle /x/ra
+rex_proc block:rex001 299 301 2.1.309 /x/ra
+rex_proc block:rex002 299 302 zsh /x/sh # rex002: only its shell
+rex_proc block:rex003 299 303 tmux /x/tm # rex003: a tmux client
+fake_proc 309 1 309 309 ttys310 'login -pf user'; fake_proc 310 309 310 311 ttys310 -zsh # rex004: no session file here
+fake_proc 311 310 311 311 ttys310 claude
+rex_proc block:rex004 309 311 2.1.309 /x/nofile
+fake_proc 321 1 321 321 ttys320 'claude --name own'; fake_session 321 S321 own idle /x/own # rex005: the pane's program
+rex_proc block:rex005 321 321 2.1.309 /x/own
+fake_proc 329 1 329 329 ttys330 'login -pf user'; fake_proc 330 329 330 331 ttys330 'zsh -ic claude' # rex006: zsh -ic
+fake_proc 331 330 331 331 ttys330 claude; fake_session 331 S331 ic idle /x/ic
+rex_proc block:rex006 329 331 2.1.309 /x/ic
+# rex007: no process answer; rex008: not a terminal
+
+out=$(REX_BLOCK=block:rex101 ra_as 342)
+want=$(printf '%s\t' pane rex block:rex001 'Work : main' 301 "$(fake_lstart 301)" ttys301 300 S301 ra 2.1.309 /x/ra 0 '')
+[[ "$(row 301)" == "$want"'claude --name ra' ]]; check "rex: Claude under a login shell kept, with block id, session label and shell pid" $?
+grep -qx '  - ra (rex Work : main rex001)' <<<"$out"; check "rex: shown as name (rex label short id)" $?
+grep -q '^  - nofile (rex Work : main rex004) — .*(2\.1\.309)' <<<"$out" && [[ -z "$(row 311)" ]]
+check "rex: no session file here: skipped, says so" $?
+grep -qx "  - own (rex Work : main rex005) — Claude is the pane's program: no shell to relaunch in" <<<"$out" && [[ -z "$(row 321)" ]]
+check "rex: Claude is the pane's program: no shell to relaunch in" $?
+grep -q '^  - ic (rex Work : main rex006) — .*zsh -ic claude' <<<"$out" && [[ -z "$(row 331)" ]]; check "rex: shell zsh -ic is skipped" $?
+! grep -qE 'rex002|rex003|rex007' <<<"$out" && ! grep -q 'block:rex008' "$FAKE/rex-calls"
+check "rex: zsh, tmux, unreadable and non-terminal panes not listed" $?
+grep -qx 'This session: in the snapshot, goes last' <<<"$out" && [[ "$(row 341 | cut -f13)" == 1 ]] \
+  && [[ "$(awk -F'\t' '$1 == "pane" { p = $5 } END { print p }' "$(state)")" == 341 ]]
+check "rex: issuer found through the ppid chain, goes last" $?
+[[ -s "$FAKE/rex-calls" ]] && ! grep -qv -- '^--autostart=false ' "$FAKE/rex-calls"
+check "rex: every call starts with --autostart=false and names its pane" $?
+reset_world
+out=$(ra)
+[[ "$(cat "$FAKE/rex-calls")" == '--autostart=false ls --json' ]]; check "rex down: only ls is called" $?
+
 # The rest: one Claude pane in tmux. The fake clock is at the real time, so a lock made now is fresh.
 lock_world() {
   reset_world
@@ -623,6 +707,29 @@ out=$(HC_TERMINAL_ID=t1 TMUX="$FAKE/sock,1,0" ra)
 [[ -n "$(row 101)" && -n "$(row 132)" && "$(launches)" == 1 ]] && ! grep -q '^run ' "$FAKE/hc-calls" \
   && grep -q "^-S $FAKE/sock new-session -d -s kit-update-restart-" "$FAKE/tmux-calls"
 check "HC_TERMINAL_ID inside tmux, core up: terminals in the snapshot, worker in tmux" $?
+
+# The worker as a Rex tab in the caller's session, with the caller's PATH, LANG, LC_* and TMUX_TMPDIR (rex run's program
+# gets the login shell's). rex_world: the rex101 Claude beside an hc terminal, core up.
+rex_world() { reset_world; rex_claude; hc_claude; date +%s >"$FAKE/now"; }
+rex_world
+out=$(unset ${!LC_*}; REX_BLOCK=block:rex101 LANG=th_TH.UTF-8 TMUX_TMPDIR=$FAKE/tt ra)
+t=$(date -r "$(cat "$FAKE/now")" +%H%M%S); w=kit-update-restart-$t
+grep -qxF -- "--autostart=false run -s block:rex101 --focus=false --keep-open --label $w -c $KU_DIR -- env PATH=$PATH LANG=th_TH.UTF-8 TMUX_TMPDIR=$FAKE/tt bash $here/restart-worker.sh $(state)" "$FAKE/rex-calls" \
+  && [[ "$(sed -n 3p "$(state)")" == $'mux\trex' ]] && ! grep -q '^run ' "$FAKE/hc-calls" && ! grep -q new-session "$FAKE/tmux-calls" \
+  && grep -qxF "Worker: $w (a tab in Rex session Personal · stop: Ctrl-C there, or close the tab)" <<<"$out"
+check "caller in a Rex pane, core up: worker is a Rex tab with PATH, LANG and TMUX_TMPDIR" $?
+rex_world
+out=$(REX_BLOCK=block:rex101 TMUX="$FAKE/sock,1,0" ra)
+grep -q "^-S $FAKE/sock new-session -d -s kit-update-restart-" "$FAKE/tmux-calls" && ! grep -q -- '^--autostart=false run ' "$FAKE/rex-calls"
+check "REX_BLOCK inside tmux: worker in tmux" $?
+rex_world; touch "$FAKE/rex-down"
+out=$(REX_BLOCK=block:rex101 ra)
+grep -q '^run --bg --no-parent --name kit-update-restart-' "$FAKE/hc-calls" && [[ -z "$(row 341)" && "$(sed -n 3p "$(state)")" == $'mux\thc' ]]
+check "REX_BLOCK while Rex is down: worker in hc" $?
+rex_world; touch "$FAKE/fail-launch"
+out=$(REX_BLOCK=block:rex101 ra); rc=$?
+[[ $rc == 1 && ! -e "$LOCK" ]] && grep -qx 'Could not start the worker: rex run failed. Nothing was restarted.' <<<"$out"
+check "rex run fails: says so, lock released" $?
 
 lock_world
 mkdir -p "$LOCK"; printf 'TOKW 555 w8:p2\ncmd bash /x/restart-worker.sh /x/state.TOKW\n' >"$LOCK/owner"
@@ -1239,6 +1346,7 @@ await "$FAKE/sleeping" && kill -HUP -"$WP"; kill "$cp" 2>/dev/null; wait "$cp" 2
 check "HUP with stdout closed: worker keeps going and finishes the relaunch" $?
 
 ! test -e "$FAKE/real-hc-called"; check "the real hc is never called" $?
+! test -e "$FAKE/real-rex-called"; check "the real rex is never called" $?
 
 ((fails)) && { echo "$fails failed"; exit 1; }
 echo "all passed"
