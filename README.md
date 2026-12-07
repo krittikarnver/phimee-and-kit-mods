@@ -62,20 +62,21 @@ Claude Code mods ที่พี่หมีกับกิตทำด้วย
 - `/kit-update:check-all-projects` และ `/kit-update:all-projects` ทำเหมือนกัน แต่รวม install ระดับ project/local ของ project อื่นด้วย (สองตัวแรกทำเฉพาะของ project ปัจจุบัน)
 - เสร็จแล้วพิมพ์ `/reload-plugins` เอง Claude สั่งแทนไม่ได้
 - `/kit-update:reload` พิมพ์ `/reload-plugins` ให้ทุก Claude session อื่นที่รันใน tmux, [herdr-core](https://herdr.dev) (แอป Herdr) หรือ [Rex](https://www.superlogical.com/rex) และว่างอยู่ ข้าม session ที่กำลังทำงาน มีคำถามค้าง หรือพิมพ์ค้างไว้ (ทั้งสามดูหน้าจอ โดย herdr-core กับ Rex ดูสถานะก่อน ไม่แน่ใจก็ข้าม) session ที่สั่งต้องพิมพ์เอง ไม่ได้ใช้ tmux, herdr-core หรือ Rex ก็ทำอะไรไม่ได้ ฝั่ง Rex ดูเฉพาะ server บนเครื่องนี้ตอนที่มันเปิดอยู่ ไม่เปิดให้เอง
-- `/kit-update:restart` ปิดแล้วเปิด Claude session ทุกตัวที่รันใน tmux หรือ herdr-core ใหม่ (ยังไม่รองรับ Rex) รวม session ที่สั่งด้วย (เช่นหลังอัปเดต Claude Code) โดยพก handoff ไปเป็นข้อความแรก
-  - สคริปต์ถ่าย snapshot ของ session ที่มีตอนนั้น (ตัวที่เปิดทีหลังไม่นับ) แล้วเปิด worker ใน pane ของมันเอง (herdr-core: terminal `kit-update-restart-<เวลา>` / tmux: session ชื่อเดียวกัน) ที่เช็กทุก 10 วินาที
+- `/kit-update:restart` ปิดแล้วเปิด Claude session ทุกตัวที่รันใน tmux, herdr-core หรือ Rex ใหม่ รวม session ที่สั่งด้วย (เช่นหลังอัปเดต Claude Code) โดยพก handoff ไปเป็นข้อความแรก
+  - สคริปต์ถ่าย snapshot ของ session ที่มีตอนนั้น (ตัวที่เปิดทีหลังไม่นับ) แล้วเปิด worker ใน pane ของมันเอง (herdr-core: terminal `kit-update-restart-<เวลา>` / tmux: session ชื่อเดียวกัน / ถ้าสั่งจาก pane ของ Rex: แท็บชื่อเดียวกันใน Rex session ที่สั่ง) ที่เช็กทุก 10 วินาที
   - session ไหนว่าง worker จะพิมพ์คำขอ handoff ให้ Claude ตอบในแชท (ไม่เขียนไฟล์ ไม่เรียก tool) เก็บคำตอบลง `~/.claude/kit-update/handoffs/` แล้วพิมพ์ `/exit` และเปิด `claude --name <ชื่อเดิม> "<handoff>"` ใหม่ใน pane เดิม session นี้ไปหลังตัวอื่น
   - ทุก session ต้องส่ง context ทั้งก้อนเพื่อเขียน handoff จึงใช้ token (ขอพร้อมกันไม่เกิน 2 session)
-  - log อยู่ที่ `~/.claude/kit-update/restart.log` และมี `Summary` ปิดท้ายทั้งใน log และใน pane ของ worker pane นั้นไม่ปิดเอง ต้องปิดเอง ส่วน terminal ของ worker ใน herdr-core ที่จบแล้วยังอยู่จนกว่าจะ `hc rm <ชื่อ>`
-  - หยุดได้ด้วย Ctrl-C ใน pane ของ worker (หรือปิด pane นั้น) session ที่ได้รับ `/exit` ไปแล้วจะถูกเปิดใหม่ให้จบ ที่เหลือไม่ถูกแตะ (herdr-core: worker ไม่ขึ้นในแอป Herdr ดูได้ด้วย `hc attach <ชื่อ>` หยุดด้วย Ctrl-C ใน attach หรือ `hc kill <ชื่อ>`)
+  - log อยู่ที่ `~/.claude/kit-update/restart.log` และมี `Summary` ปิดท้ายทั้งใน log และใน pane ของ worker pane นั้นไม่ปิดเอง ต้องปิดเอง ส่วน terminal ของ worker ใน herdr-core ที่จบแล้วยังอยู่จนกว่าจะ `hc rm <ชื่อ>` และแท็บของ worker ใน Rex ก็ค้างไว้จนกว่าจะปิดเอง
+  - หยุดได้ด้วย Ctrl-C ใน pane ของ worker (หรือปิด pane นั้น) session ที่ได้รับ `/exit` ไปแล้วจะถูกเปิดใหม่ให้จบ ที่เหลือไม่ถูกแตะ (herdr-core: worker ไม่ขึ้นในแอป Herdr ดูได้ด้วย `hc attach <ชื่อ>` หยุดด้วย Ctrl-C ใน attach หรือ `hc kill <ชื่อ>` / Rex: Ctrl-C ในแท็บของ worker หรือปิดแท็บนั้น)
   - session ที่ทำงานอยู่ มีคำถามค้าง พิมพ์ค้างไว้ หรืออยู่ใน copy mode จะรอจนพร้อม และถูกข้ามถ้าครบ 4 ชั่วโมงแล้วยังไม่พร้อม การตรวจ subagent, teammate, `/loop` และคำถามที่ยังไม่ได้ตอบเป็น best effort ไม่การันตี
   - session ที่มี process เบื้องหลังรันตลอด (dev server, watcher) จะไม่ถูก restart และถูกข้ามหลัง 4 ชั่วโมง
   - session ที่ตอบว่า `NOT-READY` หรือไม่ได้ handoff ที่ใช้ได้ จะไม่ถูกปิด
   - flag ที่ใช้ตอนเปิด session เดิม (เช่น `--model`, `--dangerously-skip-permissions`) ไม่ตามไปด้วย log มีคำสั่งเดิมไว้ให้ ถ้า session เปิดไม่ขึ้น log มีบรรทัด `relaunch it yourself: <คำสั่ง>`
   - shell ใน pane ต้องเป็น bash หรือ zsh (คำสั่งเปิดใหม่ใช้ quoting ของสองตัวนี้)
   - ใน herdr-core ทั้งสองคำสั่งต้องมี `perl` (ใช้อ่านหน้าจอ) ส่วน restart ต้องการเพิ่มว่า Claude ต้องรันจาก bash หรือ zsh ใน terminal (แบบ tab ของแอป Herdr) ดูเฉพาะ terminal บนเครื่องนี้ ไม่นับ terminal บนเครื่องอื่น และดู herdr-core เฉพาะตอนที่มันเปิดอยู่ ไม่เปิดให้เอง
+  - ใน Rex, restart ต้องการว่า Claude ต้องรันจาก bash หรือ zsh ใน pane ของ Rex (Claude ที่เปิดเป็นโปรแกรมของ pane เอง เช่น `rex run claude` จะถูกข้าม เพราะไม่มี shell ให้เปิดใหม่) ดูเฉพาะ server บนเครื่องนี้ และเฉพาะตอนที่มันเปิดอยู่ ไม่เปิดให้เอง
   - ถ้าเริ่มพิมพ์ใน session หลังจากที่สคริปต์อ่านหน้าจอไปแล้ว สิ่งที่สคริปต์ส่งจะไปต่อท้ายข้อความที่พิมพ์ไว้ (herdr-core รอให้หยุดพิมพ์ก่อนส่ง แต่ไม่ล้างข้อความที่พิมพ์ค้าง ฝั่ง tmux ก็มีช่วงนี้เหมือนกัน)
-  - ถ้าสคริปต์บอกว่าไม่เจอ session ที่สั่ง หรือไม่มี tmux/herdr-core server ต้องปิดเปิดเอง
+  - ถ้าสคริปต์บอกว่าไม่เจอ session ที่สั่ง หรือไม่มี tmux/herdr-core/Rex server ต้องปิดเปิดเอง
 - command ทั้งหกไม่รับ argument ข้อความที่พิมพ์ต่อท้ายไม่ถูกใส่ลงในคำสั่ง shell และ Claude ถูกสั่งให้ไม่ทำตาม ถ้าต้องใช้ flag อื่น (`--only '<regex>'`, `--scope user,project`, `--no-marketplaces`, `-y`) ให้รัน script ตรงจาก terminal
 - install ของ project ที่ไม่มีโฟลเดอร์แล้วจะถูกข้ามพร้อมบอกเหตุผล
 - ข้าม plugin ที่ไม่ได้มาจาก marketplace (`@synced`, `@inline`, `@skills-dir`) แล้วบอกรายชื่อไว้ท้ายสรุป
