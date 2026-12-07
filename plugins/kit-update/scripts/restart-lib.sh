@@ -287,7 +287,7 @@ rex_term() {
     3) return 1 ;;
     *) return 2 ;;
   esac
-  jq -er '[.records[] | select(.id == null)][0].state // ""' <<<"$j" 2>/dev/null || return 2
+  jq -er '[.records[]? | select(.id == null)][0].state // ""' <<<"$j" 2>/dev/null || return 2
 }
 
 # Type TEXT into Rex pane B, then Enter only once the text went in: Enter alone would send whatever the prompt holds.

@@ -127,14 +127,14 @@ snapshot "$TMP/before.json"
 # One TSV row per updatable install: id, scope, version, projectPath
 jq -r --argjson scopes "$scopes_json" --arg only "$ONLY" '
   .[]
-  | select(.id | test("@(inline|skills-dir|synced)$") | not)   # not marketplace installs
+  | select(.id | test("@(inline|skills-dir|synced|builtin)$") | not)   # not marketplace installs
   | select(.scope as $s | $scopes | index($s))
   | select($only == "" or (.id | test($only)))
   | [.id, .scope, (.version // "?"), (.projectPath // "")] | @tsv
 ' "$TMP/before.json" >"$TMP/targets.tsv"
 
 # Non-marketplace plugins are reported, never touched
-jq -r '.[] | select(.id | test("@(inline|skills-dir|synced)$")) | .id' "$TMP/before.json" >"$TMP/nonmkt.txt"
+jq -r '.[] | select(.id | test("@(inline|skills-dir|synced|builtin)$")) | .id' "$TMP/before.json" >"$TMP/nonmkt.txt"
 
 targets=() skipped=()
 while IFS=$'\t' read -r id scope ver proj; do
@@ -154,7 +154,7 @@ done <"$TMP/targets.tsv"
 
 print_nonmkt() {
   if [[ -s "$TMP/nonmkt.txt" ]]; then
-    echo "  Not updatable here (session / skills-dir / claude.ai-synced):"
+    echo "  Not updatable here (session / skills-dir / claude.ai-synced / built into Claude Code):"
     sed 's/^/    - /' "$TMP/nonmkt.txt"
   fi
 }

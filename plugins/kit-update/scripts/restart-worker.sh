@@ -81,7 +81,7 @@ while IFS=$'\x1f' read -r _ mux pane label pid start tty sh sid name ver cwd iss
   SID[N]=$sid NAME[N]=$name VERSION[N]=$ver CWD[N]=$cwd ISSUER[N]=$iss CMDLINE[N]=$args
   case $mux in
     hc) SNAME[N]=${name:-$label} SHOWN[N]="${name:-$label} (hc $pane)" ;;
-    rex) SNAME[N]=${name:-${cwd##*/}} SHOWN[N]="${name:-${cwd##*/}} (rex $label ${pane: -6})" ;;
+    rex) s=${name:-${cwd##*/}} SNAME[N]=${s:-claude} SHOWN[N]="${s:-claude} (rex $label ${pane: -6})" ;; # as the snapshot
     *) SNAME[N]=${name:-${label%%:*}} SHOWN[N]="${name:-${label%%:*}} (tmux $label)" ;;
   esac
   FILE[N]=$(jq -rn --arg n "${SNAME[N]}" --arg p "$pane" '"\($n | gsub("[^A-Za-z0-9_-]"; "_") | .[:40])-\($p | gsub("[^A-Za-z0-9_-]"; "_"))"')
