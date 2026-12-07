@@ -7,7 +7,8 @@
 # text in the input box, from typed text. The check is a reading of the UI: when unsure, callers skip the pane.
 
 # awk PROGRAM over stdin (bytes, LC_ALL=C), with two functions for it:
-#   esc(s)    s as plain text: without escape codes, CSI (colours, dim, ...), OSC (hyperlinks) and
+#   esc(s)    s as plain text: cursor-forward (ESC[nC, how a Rex VT capture draws some spaces) as one space, then
+#             without escape codes, CSI (colours, dim, ...), OSC (hyperlinks) and
 #             two-character escapes (the reset a herdr-core first paint starts with: ESC H, ESC ( B; not
 #             ESC [ and ESC ], which are CSI and OSC), and
 #             with its no-break spaces as spaces (Claude Code puts one after ❯; [[:space:]] reads it as
@@ -16,7 +17,7 @@
 #             a 38/48/58 colour are skipped, so a colour number 2 isn't taken for dim
 screen_awk() {
   LC_ALL=C awk '
-    function esc(s) { gsub(/\033\[[0-?]*[ -\/]*[@-~]|\033\][^\007\033]*(\007|\033\\)|\033[ -\/]*[0-Z\\^-~]/, "", s); gsub(/\302\240/, " ", s); return s }
+    function esc(s) { gsub(/\033\[[0-9]*C/, " ", s); gsub(/\033\[[0-?]*[ -\/]*[@-~]|\033\][^\007\033]*(\007|\033\\)|\033[ -\/]*[0-Z\\^-~]/, "", s); gsub(/\302\240/, " ", s); return s }
     function undim(s,   out, dim, n, p, k, c) {
       while (match(s, /\033\[[0-9;:]*m/)) {
         if (!dim) out = out substr(s, 1, RSTART - 1)
@@ -107,7 +108,14 @@ hc_state() {
 
 # The only way the scripts run rex. --autostart=false: any rex command starts a server when none is running.
 # stdin from /dev/null: rex send reads stdin when given no text, and reload calls rex inside `while read` loops.
-rex_call() { "${KIT_UPDATE_REX_BIN:-rex}" --autostart=false "$@" </dev/null; }
+# rex is on PATH only inside Rex panes ($REX_BIN_DIR); elsewhere (a herdr-core or plain terminal) the CLI the Rex app
+# installs is used.
+rex_call() {
+  local bin=${KIT_UPDATE_REX_BIN:-}
+  [[ -n "$bin" ]] || bin=$(command -v rex) \
+    || bin="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+  "$bin" --autostart=false "$@" </dev/null
+}
 
 # Echo busy | question | draft | idle | unreadable for pane B of session S, whose status (Claude's own report,
 # the root program_status record) is STATUS ("" when it has none). As with hc, anything else is the screen's call.

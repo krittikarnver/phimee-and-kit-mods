@@ -118,6 +118,9 @@ for loc in '' C; do
 done
 got=$(screen_awk '{ print esc($0) }' <<<$'\e[!p\e[=0;1u\e[3g\e]7;file://h/x\e\\text\e]2;t\a\e[1m')
 [[ "$got" == text ]]; check "esc still drops CSI and ST- or BEL-terminated OSC" $?
+# a Rex VT capture draws some spaces as cursor-forward (ESC[nC): they must stay gaps between words
+[[ $(screen_state $'\u273b Percolating\u2026\e[1C(esc\e[1Cto\e[1Cinterrupt)\n\u276f ') == busy ]]; check "esc: cursor-forward gaps keep 'esc to interrupt' busy" $?
+[[ $(screen_state $'\e[1CDo\e[1Cyou\e[1Cwant\e[1Cto\e[2Cproceed?\n\e[1C\u276f 1. Yes') == question ]]; check "esc: cursor-forward gaps keep 'Do you want' a question" $?
 
 # neither tmux nor herdr-core
 out=$(bash "$here/reload-all.sh")
@@ -277,7 +280,7 @@ term=com.superlogical.terminal
 printf '{"sessions":[{"session_id":"s1","label":"Work"},{"session_id":"s2","label":"Personal"}]}\n' >"$FAKE/rex-sessions"
 {
   printf '{"blocks":['
-  for n in 001 002 003 004 005 006 007 008 010 011 012; do printf '{"block_id":"block:rex%s","creator_name":"%s"},' "$n" "$term"; done
+  for n in 001 002 003 004 005 006 007 008 010 011 012 014; do printf '{"block_id":"block:rex%s","creator_name":"%s"},' "$n" "$term"; done
   printf '{"block_id":"block:rex013","creator_name":"com.superlogical.viewer"}]}\n'
 } >"$FAKE/rex-blocks-s1"
 printf '{"blocks":[{"block_id":"block:rex101","creator_name":"%s"},{"block_id":"block:rex102","creator_name":"%s"}]}\n' "$term" "$term" >"$FAKE/rex-blocks-s2"
@@ -295,12 +298,14 @@ proc 008 2.1.336 nofile; st 008 idle
 proc 010 2.1.336 spin # no records: the screen decides
 proc 011 2.1.336 sendfail; st 011 idle; touch "$FAKE/rex-sendfail-block:rex011"
 proc 012 2.1.336 err; st 012 error
+proc 014 2.1.336 dialog; st 014 done # a status that doesn't say blocked: the screen must
 proc 101 2.1.337 beta; st 101 idle
 proc 102 2.1.336 mute; touch "$FAKE/rex-statusfail-block:rex102"
 for n in 001 006 011 012 101; do printf '⏺ done\n\e[39m❯\xc2\xa0\n' >"$FAKE/rex-screen-block:rex$n"; done
 printf '❯ Try "how does <filepath> work?"\n' >"$FAKE/rex-screen-block:rex002"
 printf '❯ \n⏺ answer\n❯ half typed\n' >"$FAKE/rex-screen-block:rex005"
-printf '✻ Percolating… (esc to interrupt)\n❯ \n' >"$FAKE/rex-screen-block:rex010"
+printf '✻ Percolating…\e[1C(esc\e[1Cto\e[1Cinterrupt)\n❯ \n' >"$FAKE/rex-screen-block:rex010" # gaps as Rex draws them
+printf '\e[1CDo\e[1Cyou\e[1Cwant\e[1Cto\e[1Cproceed?\n\e[1C❯ 1. Yes\n\e[3C2. No\n' >"$FAKE/rex-screen-block:rex014"
 
 out=$(REX_BLOCK=block:rex006 bash "$here/reload-all.sh")
 sent=$(cat "$FAKE/sent-rex" 2>/dev/null)
@@ -309,7 +314,7 @@ sent=$(cat "$FAKE/sent-rex" 2>/dev/null)
 for n in 001 002 012 101; do
   grep -qx "block:rex$n /reload-plugins" <<<"$sent" && grep -qx "block:rex$n <enter>" <<<"$sent"; check "rex $n gets /reload-plugins + Enter" $?
 done
-for n in 003 004 005 006 007 008 010 011 013 102; do
+for n in 003 004 005 006 007 008 010 011 013 014 102; do
   ! grep -q "^block:rex$n " <<<"$sent"; check "nothing sent to rex $n" $?
 done
 grep -q 'alpha (rex Work rex001)' <<<"$out"; check "rex pane shown by folder, session label and short id" $?
@@ -321,10 +326,11 @@ grep -q 'self (rex Work rex006) — this session' <<<"$out"; check "rex own pane
 grep -q 'nofile (rex Work rex008) — screen unreadable' <<<"$out"; check "rex unreadable screen" $?
 grep -q 'spin (rex Work rex010) — busy' <<<"$out"; check "rex without status: the screen says busy" $?
 grep -q 'sendfail (rex Work rex011) — rex send failed' <<<"$out"; check "rex send failure" $?
+grep -q 'dialog (rex Work rex014) — waiting on a question' <<<"$out"; check "rex dialog drawn with cursor-forward gaps is a question" $?
 grep -q 'mute (rex Personal rex102) — Rex does not answer' <<<"$out"; check "rex status failure" $?
 ! grep -qE 'shell|rex013' <<<"$out"; check "rex non-Claude and non-terminal panes not listed" $?
 ! grep -q 'block:rex013' "$FAKE/rex-calls"; check "rex non-terminal block never called" $?
-grep -q 'reloaded: 4 · skipped: 8' <<<"$out"; check "rex summary counts" $?
+grep -q 'reloaded: 4 · skipped: 9' <<<"$out"; check "rex summary counts" $?
 [[ -s "$FAKE/rex-calls" ]] && ! grep -qv -- '^--autostart=false ' "$FAKE/rex-calls"; check "every rex call starts with --autostart=false (and names its pane)" $?
 
 rm -f "$FAKE/sent-rex"
@@ -335,6 +341,16 @@ rm -f "$FAKE/sent-rex" "$FAKE/rex-calls"; touch "$FAKE/rex-down"
 out=$(bash "$here/reload-all.sh")
 grep -q 'No tmux, herdr-core or Rex server' <<<"$out"; check "rex down: says no server" $?
 [[ $(wc -l <"$FAKE/rex-calls") -eq 1 ]] && ! test -e "$FAKE/sent-rex"; check "rex down: one ls, nothing else" $?
+
+# outside a Rex pane rex isn't on PATH: rex_call falls back to the CLI the Rex app installs under HOME
+# (PATH here is the system's only, and HOME a fake one, so the real rex is out of reach)
+mkdir -p "$FAKE/home/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+printf '#!/usr/bin/env bash\necho "$*" >>"$FAKE/app-rex-called"\n' >"$FAKE/home/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+chmod +x "$FAKE/home/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+(unset KIT_UPDATE_REX_BIN; HOME="$FAKE/home" PATH=/usr/bin:/bin; rex_call ls --json)
+grep -qx -- '--autostart=false ls --json' "$FAKE/app-rex-called" 2>/dev/null; check "rex not on PATH: the app's CLI is used" $?
+(unset KIT_UPDATE_REX_BIN; HOME="$FAKE/nohome" PATH=/usr/bin:/bin; rex_call ls --json 2>/dev/null); r=$?
+((r != 0)); check "no rex anywhere: rex_call fails (Rex is skipped)" $?
 
 ! test -e "$FAKE/real-hc-called"; check "the real hc is never called" $?
 ! test -e "$FAKE/real-rex-called"; check "the real rex is never called" $?
