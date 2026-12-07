@@ -48,7 +48,7 @@
 
   | block (session) | world | expected |
   |---|---|---|
-  | `block:rex001` (s1) | `-zsh` 300 (ppid 299), Claude 301, both on tty `ttys301` `claude --name ra`, session S301 `ra` idle `/x/ra`; child 299 | row kept |
+  | `block:rex001` (s1) | `-zsh` 300 (ppid 299), Claude 301, both on tty `ttys301`, Claude runs `claude --name ra`, session S301 `ra` idle `/x/ra`; child 299 | row kept |
   | `block:rex002` (s1) | foreground `zsh` | not listed |
   | `block:rex003` (s1) | foreground `tmux` | not listed |
   | `block:rex004` (s1) | `-zsh` 310, Claude 311, no session file, cwd `/x/nofile` | skipped |
