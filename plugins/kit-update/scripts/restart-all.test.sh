@@ -740,12 +740,16 @@ check "HC_TERMINAL_ID inside tmux, core up: terminals in the snapshot, worker in
 # gets the login shell's). rex_world: the rex101 Claude beside an hc terminal, core up.
 rex_world() { reset_world; rex_claude; hc_claude; date +%s >"$FAKE/now"; }
 rex_world
-out=$(unset ${!LC_*}; REX_BLOCK=block:rex101 LANG=th_TH.UTF-8 TMUX_TMPDIR=$FAKE/tt ra)
+out=$(unset ${!LC_*}; REX_BLOCK=block:rex101 LANG=th_TH.UTF-8 TMUX_TMPDIR=$FAKE/tt ra_as 342)
 t=$(date -r "$(cat "$FAKE/now")" +%H%M%S); w=kit-update-restart-$t
 grep -qxF -- "--autostart=false run -s block:rex101 --focus=false --keep-open --label $w -c $KU_DIR -- env PATH=$PATH LANG=th_TH.UTF-8 TMUX_TMPDIR=$FAKE/tt bash $here/restart-worker.sh $(state)" "$FAKE/rex-calls" \
   && [[ "$(sed -n 3p "$(state)")" == $'mux\trex' ]] && ! grep -q '^run ' "$FAKE/hc-calls" && ! grep -q new-session "$FAKE/tmux-calls" \
   && grep -qxF "Worker: $w (a tab in Rex session Personal · stop: Ctrl-C there, or close the tab)" <<<"$out"
 check "caller in a Rex pane, core up: worker is a Rex tab with PATH, LANG and TMUX_TMPDIR" $?
+rex_world
+out=$(REX_BLOCK=block:rex101 ra) # REX_BLOCK inherited (an hc terminal of a core started from a Rex pane): not our pane
+grep -q '^run --bg --no-parent --name kit-update-restart-' "$FAKE/hc-calls" && ! grep -q -- '^--autostart=false run ' "$FAKE/rex-calls"
+check "REX_BLOCK whose pane is not in the caller's ppid chain: worker in hc" $?
 rex_world
 out=$(REX_BLOCK=block:rex101 TMUX="$FAKE/sock,1,0" ra)
 grep -q "^-S $FAKE/sock new-session -d -s kit-update-restart-" "$FAKE/tmux-calls" && ! grep -q -- '^--autostart=false run ' "$FAKE/rex-calls"
@@ -755,7 +759,7 @@ out=$(REX_BLOCK=block:rex101 ra)
 grep -q '^run --bg --no-parent --name kit-update-restart-' "$FAKE/hc-calls" && [[ -z "$(row 341)" && "$(sed -n 3p "$(state)")" == $'mux\thc' ]]
 check "REX_BLOCK while Rex is down: worker in hc" $?
 rex_world; touch "$FAKE/fail-launch"
-out=$(REX_BLOCK=block:rex101 ra); rc=$?
+out=$(REX_BLOCK=block:rex101 ra_as 342); rc=$?
 [[ $rc == 1 && ! -e "$LOCK" ]] && grep -qx 'Could not start the worker: rex run failed. Nothing was restarted.' <<<"$out"
 check "rex run fails: says so, lock released" $?
 
@@ -1386,7 +1390,9 @@ o=$(rex_term "$B"); r1=$?
 touch "$FAKE/rex-gone-$B"; rex_term "$B" >/dev/null; r2=$?; rm "$FAKE/rex-gone-$B"
 touch "$FAKE/rex-down"; rex_term "$B" >/dev/null; r3=$?; rm "$FAKE/rex-down"
 echo '{"records":' >"$FAKE/rex-status-$B"; rex_term "$B" >/dev/null; r4=$?
-[[ "$o $r1 $r2 $r3 $r4" == "done 0 1 2 2" ]]; check "rex_term: live with the root record's state, gone on exit 3, unknown otherwise" $?
+echo '{}' >"$FAKE/rex-status-$B"; o5=$(rex_term "$B"); r5=$?
+[[ "$o $r1 $r2 $r3 $r4 [$o5] $r5" == "done 0 1 2 2 [] 0" ]]
+check "rex_term: live with the root record's state (none without records), gone on exit 3, unknown otherwise" $?
 touch "$FAKE/rex-sendfail-$B"
 rex_type "$B" hello; r=$?
 ((r != 0)) && ! grep -q '<enter>' "$FAKE/sent-rex" 2>/dev/null; check "rex_type: Enter only after the text went in" $?
@@ -1400,6 +1406,14 @@ want=$(printf '%s\n' "$B [kit-update restart $n]$REQ" "$B <enter>" "$B /exit" "$
   && "${A[3]}" == "$(cat "$(start_of alpha-block_rex001)")" ]] && restarted 'alpha (rex Work rex001)' \
   && ! grep -qv -- '^--autostart=false ' "$FAKE/rex-calls" && [[ ! -e "$FAKE/tmux-calls" ]]
 check "rex full restart: request then Enter, handoff, /exit, relaunch typed into its shell, Summary restarted" $?
+wworld rex; wpane "$B" 101 alpha; st_set 101 4 'Work : main'
+rw
+restarted 'alpha (rex Work : main rex001)'; check "rex label with spaces and colon: Summary line keeps it" $?
+wworld rex; wpane "$B" 101 alpha; st_set 101 10 ''; st_set 101 12 '' # no name, and the session file had no cwd
+rw
+argv "$B"
+restarted 'claude (rex Work rex001)' && [[ "${A[*]:0:3}" == 'claude --name claude' ]]
+check "rex Claude with no name and no cwd: relaunched as claude" $?
 
 rst() { echo "echo '{\"records\":[{\"state\":\"$1\"}]}' >\"\$FAKE/rex-status-$B\""; } # STATE: a line that sets B's status
 wworld rex; wpane "$B" 101 alpha; eval "$(rst working)"

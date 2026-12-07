@@ -148,7 +148,7 @@ rm -f "$LOCK/owner.$TOKEN"
 ((rc == 0)) || { rmdir "$LOCK" 2>/dev/null; fail "could not write $LOCK/owner"; } # rmdir: only if still empty
 
 # 2. snapshot
-ROWS=() LIST=() SKIPPED=() issuer=0 have_tmux= have_hc= have_rex= my_label=
+ROWS=() LIST=() SKIPPED=() issuer=0 have_tmux= have_hc= have_rex= in_rex= my_label=
 ANC=" $(ancestors $$ | tr '\n' ' ')"
 
 if panes=$(tm list-panes -a -F '#{pane_id}	#{session_name}:#{window_index}.#{pane_index}	#{pane_pid}' 2>/dev/null); then
@@ -197,10 +197,12 @@ if sessions=$(rex_call ls --json 2>/dev/null); then
     blocks=$(rex_call block ls -s "$s" --json 2>/dev/null) || continue
     while IFS= read -r b; do
       [[ -n "$b" ]] || continue
-      [[ "$b" == "${REX_BLOCK:-}" ]] && my_label=$label
       proc=$(rex_call block call -s "$s" -b "$b" process 2>/dev/null) || continue
       IFS=$'\x1f' read -r child cl front dir < <(jq -r '[.child.pid, .foreground.pid, .foreground.name,
         ((.foreground.cwd // "") | split("/") | last)] | map(. // "" | tostring) | join("\u001f")' <<<"$proc" 2>/dev/null)
+      # REX_BLOCK also rides into hc terminals of a core started from a Rex pane: the pane is ours only when its
+      # program is in our ppid chain
+      [[ "$b" == "${REX_BLOCK:-}" && "$ANC" == *" $child "* ]] && in_rex=1 my_label=$label
       [[ "$front" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$front" == claude ]] || continue # not Claude Code (a tmux client: the tmux side covers it)
       shown=$(entry rex "$b" "$label" "${dir:-claude}")
       is_claude "$cl" || { skip "$shown" "the program in front is not a Claude Code of this config ($front)"; continue; }
@@ -224,9 +226,9 @@ fi
 
 # 3. state, then the worker: in tmux when the caller is in tmux (an hc tab's HC_TERMINAL_ID and a Rex pane's REX_BLOCK
 # ride into the tmux started from them, so they say nothing there), else a tab in the caller's Rex session when it runs
-# in a Rex pane, else in herdr-core when it is up, else in tmux
+# in a Rex pane (its REX_BLOCK pane is in our ppid chain), else in herdr-core when it is up, else in tmux
 if [[ -n "${TMUX:-}" ]]; then wmux=tmux
-elif [[ -n "${REX_BLOCK:-}" && -n "$have_rex" ]]; then wmux=rex
+elif [[ -n "$in_rex" ]]; then wmux=rex
 elif [[ -n "$have_hc" ]]; then wmux=hc
 else wmux=tmux; fi
 st="$LOCK/state.$TOKEN"

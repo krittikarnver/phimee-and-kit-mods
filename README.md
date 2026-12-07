@@ -75,11 +75,12 @@ Claude Code mods ที่พี่หมีกับกิตทำด้วย
   - shell ใน pane ต้องเป็น bash หรือ zsh (คำสั่งเปิดใหม่ใช้ quoting ของสองตัวนี้)
   - ใน herdr-core ทั้งสองคำสั่งต้องมี `perl` (ใช้อ่านหน้าจอ) ส่วน restart ต้องการเพิ่มว่า Claude ต้องรันจาก bash หรือ zsh ใน terminal (แบบ tab ของแอป Herdr) ดูเฉพาะ terminal บนเครื่องนี้ ไม่นับ terminal บนเครื่องอื่น และดู herdr-core เฉพาะตอนที่มันเปิดอยู่ ไม่เปิดให้เอง
   - ใน Rex, restart ต้องการว่า Claude ต้องรันจาก bash หรือ zsh ใน pane ของ Rex (Claude ที่เปิดเป็นโปรแกรมของ pane เอง เช่น `rex run claude` จะถูกข้าม เพราะไม่มี shell ให้เปิดใหม่) ดูเฉพาะ server บนเครื่องนี้ และเฉพาะตอนที่มันเปิดอยู่ ไม่เปิดให้เอง
-  - ถ้าเริ่มพิมพ์ใน session หลังจากที่สคริปต์อ่านหน้าจอไปแล้ว สิ่งที่สคริปต์ส่งจะไปต่อท้ายข้อความที่พิมพ์ไว้ (herdr-core รอให้หยุดพิมพ์ก่อนส่ง แต่ไม่ล้างข้อความที่พิมพ์ค้าง ฝั่ง tmux ก็มีช่วงนี้เหมือนกัน)
+  - ถ้าเริ่มพิมพ์ใน session หลังจากที่สคริปต์อ่านหน้าจอไปแล้ว สิ่งที่สคริปต์ส่งจะไปต่อท้ายข้อความที่พิมพ์ไว้ (herdr-core รอให้หยุดพิมพ์ก่อนส่ง แต่ไม่ล้างข้อความที่พิมพ์ค้าง ฝั่ง tmux และ Rex ก็มีช่วงนี้เหมือนกัน)
   - ถ้าสคริปต์บอกว่าไม่เจอ session ที่สั่ง หรือไม่มี tmux/herdr-core/Rex server ต้องปิดเปิดเอง
 - command ทั้งหกไม่รับ argument ข้อความที่พิมพ์ต่อท้ายไม่ถูกใส่ลงในคำสั่ง shell และ Claude ถูกสั่งให้ไม่ทำตาม ถ้าต้องใช้ flag อื่น (`--only '<regex>'`, `--scope user,project`, `--no-marketplaces`, `-y`) ให้รัน script ตรงจาก terminal
 - install ของ project ที่ไม่มีโฟลเดอร์แล้วจะถูกข้ามพร้อมบอกเหตุผล
-- ข้าม plugin ที่ไม่ได้มาจาก marketplace (`@synced`, `@inline`, `@skills-dir`) แล้วบอกรายชื่อไว้ท้ายสรุป
+- ข้าม plugin ที่ไม่ได้มาจาก marketplace (`@synced`, `@inline`, `@skills-dir`, `@builtin`) แล้วบอกรายชื่อไว้ท้ายสรุป
+  - `@builtin` คือ plugin ที่ติดมากับ Claude Code เอง
   - `@synced` คือ plugin ที่ sync มาจาก claude.ai (เช่นใน cloud session) ตัวพวกนี้อัปเดตผ่าน claude.ai ไม่ใช่ที่นี่
   - ถ้าใช้ kit-scrutinize แบบ sync ต้อง sync `9arm-skills` ไปด้วย ไม่งั้น kit-scrutinize จะถูกปิดเพราะหา dependency ไม่เจอ
 - ถ้า plugin ที่ใช้ command source เปลี่ยน install command, Claude Code ไม่ให้ accept จากใน session จะได้คำสั่ง `--accept-command <sha256>` ไว้ review แล้วรันเองใน terminal
