@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# kit-update reload — type /reload-plugins into every idle Claude Code session in tmux or herdr-core.
+# kit-update reload — type /reload-plugins into every idle Claude Code session in tmux, herdr-core or Rex.
 #
 # A session only loads updated plugins after /reload-plugins, and nothing can
-# run it from outside. When Claude runs in tmux or herdr-core (hc), this types it for you:
+# run it from outside. When Claude runs in tmux, herdr-core (hc) or Rex, this types it for you:
 #   tmux:  1. lists every tmux pane      (tmux list-panes -a)
 #          2. keeps the Claude Code ones (the process is named after its version, or `claude`)
 #          3. reads each one's screen and skips it unless it is idle with an empty prompt
@@ -10,14 +10,19 @@
 #          2. skips any whose status is working or blocked (hc knows busy and open questions) or that has
 #             something else in front than Claude Code (a tmux client, say)
 #          3. reads each one's screen (hc-screen.pl) and skips it unless the prompt is empty
+#   rex:   1. lists the terminal panes of every Rex session, only when this machine's Rex server answers with
+#             autostart off: any rex command would start one
+#          2. keeps those with Claude Code in front (named as in tmux) and skips any whose own status report
+#             (the root program_status record) says working or blocked
+#          3. reads each one's screen (rex capture --format=vt) and skips it unless the prompt is empty
 #   then types /reload-plugins + Enter into the rest.
 #
-# Skipped, never typed into: the pane this runs from ($TMUX_PANE, $HC_TERMINAL_ID outside tmux), a turn in
+# Skipped, never typed into: the pane this runs from ($TMUX_PANE, $HC_TERMINAL_ID or $REX_BLOCK outside tmux), a turn in
 # progress, an open question or dialog (Enter would answer it), a half-typed prompt. The screen check is
 # a reading of the UI: when unsure, it skips.
 #
 # Usage: reload-all.sh   (no options)
-# Exit code: 0, also when there is no tmux or herdr-core server.
+# Exit code: 0, also when there is no tmux, herdr-core or Rex server.
 
 set -uo pipefail
 
@@ -95,8 +100,49 @@ if hc_up && terms=$(hc_call ls --json 2>/dev/null); then
     | join("\u001f")' <<<"$terms")
 fi
 
+# Inside tmux, REX_BLOCK may be left over from the Rex pane that started it, like HC_TERMINAL_ID.
+me_rex=; [[ -z "${TMUX:-}" ]] && me_rex=${REX_BLOCK:-}
+
+if sessions=$(rex_call ls --json 2>/dev/null); then
+  found=1
+  while IFS=$'\x1f' read -r s label; do
+    [[ -z "$s" ]] && continue
+    blocks=$(rex_call block ls -s "$s" --json 2>/dev/null) || continue
+    while IFS= read -r b; do
+      [[ -z "$b" ]] && continue
+      proc=$(rex_call block call -s "$s" -b "$b" process 2>/dev/null) || continue
+      front=$(jq -r '.foreground.name // empty' <<<"$proc" 2>/dev/null)
+      if [[ ! "$front" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$front" != claude ]]; then
+        continue # not Claude Code (or a tmux client, which the tmux side covers): not worth listing
+      fi
+      dir=$(jq -r '(.foreground.cwd // "") | split("/") | last' <<<"$proc" 2>/dev/null)
+      name="${dir:-claude} (rex $label ${b: -6})"
+      if [[ "$b" == "$me_rex" ]]; then
+        skipped+=("$name — this session: run /reload-plugins here yourself")
+        continue
+      fi
+
+      if ! st=$(rex_call block call -s "$s" -b "$b" program_status 2>/dev/null); then
+        skipped+=("$name — Rex does not answer")
+        continue
+      fi
+      status=$(jq -r '[.records[]? | select(.id == null)][0].state // ""' <<<"$st" 2>/dev/null)
+      case "$(rex_state "$s" "$b" "$status")" in
+        busy) skipped+=("$name — busy"); continue ;;
+        question) skipped+=("$name — waiting on a question"); continue ;;
+        draft) skipped+=("$name — prompt not empty or not found"); continue ;;
+        unreadable) skipped+=("$name — screen unreadable"); continue ;;
+      esac
+
+      rex_call send -s "$s" -b "$b" '/reload-plugins' >/dev/null 2>&1 \
+        && rex_call send-key -s "$s" -b "$b" enter >/dev/null 2>&1 \
+        && reloaded+=("$name") || skipped+=("$name — rex send failed")
+    done < <(jq -r '.blocks[]? | select(.creator_name == "com.superlogical.terminal") | .block_id' <<<"$blocks" 2>/dev/null)
+  done < <(jq -r '.sessions[]? | [.session_id, (.label // "")] | join("\u001f")' <<<"$sessions" 2>/dev/null)
+fi
+
 if ((!found)); then
-  echo "No tmux or herdr-core server — run /reload-plugins in each Claude Code session yourself."
+  echo "No tmux, herdr-core or Rex server — run /reload-plugins in each Claude Code session yourself."
   exit 0
 fi
 

@@ -102,3 +102,21 @@ hc_state() {
   raw=$(hc_screen "$1") || { echo unreadable; return; }
   screen_state "$(screen_tail <<<"$raw")"
 }
+
+# Rex.
+
+# The only way the scripts run rex. --autostart=false: any rex command starts a server when none is running.
+# stdin from /dev/null: rex send reads stdin when given no text, and reload calls rex inside `while read` loops.
+rex_call() { "${KIT_UPDATE_REX_BIN:-rex}" --autostart=false "$@" </dev/null; }
+
+# Echo busy | question | draft | idle | unreadable for pane B of session S, whose status (Claude's own report,
+# the root program_status record) is STATUS ("" when it has none). As with hc, anything else is the screen's call.
+rex_state() { # S B STATUS
+  local raw
+  case "$3" in
+    working) echo busy; return ;;
+    blocked) echo question; return ;;
+  esac
+  raw=$(rex_call capture -s "$1" -b "$2" --format=vt 2>/dev/null) || { echo unreadable; return; }
+  screen_state "$(screen_tail <<<"$raw")"
+}
