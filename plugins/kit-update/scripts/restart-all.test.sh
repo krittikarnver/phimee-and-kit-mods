@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for restart-lib.sh, restart-all.sh and restart-worker.sh against a fake world: fake tmux, hc, hc-screen.pl,
-# ps, pgrep, clock and sleep, and a fake config dir. Nothing real is touched: no ~/.claude, no real panes or processes.
+# rex, ps, pgrep, clock and sleep, and a fake config dir. Nothing real is touched: no ~/.claude, no real panes or processes.
 # Run: bash plugins/kit-update/scripts/restart-all.test.sh
 #
 # The fake world, for the sections below:
@@ -16,8 +16,12 @@
 #   $FAKE/core-up                         the fake pgrep finds herdr-core (every reset_world puts it back)
 #   $FAKE/hook-hc-<cmd>                   sourced by the fake hc before it answers <cmd>
 #   $FAKE/tmux-sessions                   tmux session names that exist (has-session, new-session)
-#   $FAKE/ran         "<pane or session> <command>" per tmux send-keys -l, "<name> <program>" per hc run
-#   $FAKE/fail-launch                     makes hc run and tmux new-session fail
+#   $FAKE/ran         "<pane or session> <command>" per tmux send-keys -l, "<name> <program>" per hc run and rex run
+#   $FAKE/fail-launch                     makes hc run, rex run and tmux new-session fail
+#   $FAKE/rex-calls                       every call to the fake rex, one per line (MISSING: a pane call without -s and -b)
+#   $FAKE/rex-down                        the fake rex has no server, exit 4 (every reset_world puts it back)
+#   $FAKE/rex-sessions, $FAKE/rex-blocks-<s>, $FAKE/rex-proc-<b>  what the fake rex ls --json, block ls -s <s> and
+#                                         block call process on <b> print (no file: exit 1)
 #   $FAKE/hook-<cmd>                      sourced by the fake tmux before it answers <cmd>
 #   $FAKE/hook-ps                         sourced by the fake ps before it answers (remove it inside to run once)
 #   KIT_FAKE_REAL_SLEEP=<seconds>         real time each fake sleep takes (default 0.01; a hook may change it for its nap)
@@ -25,11 +29,16 @@
 #   $FAKE/warp                            seconds each fake sleep moves the clock, whatever it is asked for
 #   $FAKE/hook-sleep                      sourced by the fake sleep after the clock moved ($now), with $FAKE/lib.sh
 #   $FAKE/lib.sh                          the test's helpers that hooks and react use (written by the worker section)
-#   $FAKE/screen-<pane>                   what capture-pane / the fake hc-screen.pl show (default: an empty ❯ prompt); its
+#   $FAKE/screen-<pane>                   what capture-pane / the fake hc-screen.pl / rex capture show (default: an empty ❯ prompt); its
 #                                         escape codes only with capture-pane -e, always from hc-screen.pl
 #   $FAKE/noscreen-<t>                    the fake hc-screen.pl cannot read terminal <t> (exit 1, nothing printed)
 #   $FAKE/mode-<pane>                     #{pane_in_mode} (default 0)
 #   $FAKE/hget-<t>                        hget T STATE [STATUS] writes it: wpane live and done, fake_exit live and no status
+#   $FAKE/rex-status-<b>                  what rex block call program_status prints (none: no records): wpane done, fake_exit none
+#   $FAKE/rex-gone-<b>                    block <b> is not found: every rex call on it exits 3
+#   $FAKE/rex-statusfail-<b>, $FAKE/rex-sendfail-<b>, $FAKE/rex-keyfail-<b>  rex program_status, send, send-key fail (exit 1)
+#   $FAKE/sent-rex                        "<b> TEXT" per rex send, "<b> <enter>" per send-key
+#   $FAKE/typed-<b>                       what rex send typed into <b> and Enter has not sent yet
 #   $FAKE/claude-<pane>                   the pid of the fake Claude in <pane>
 #   $FAKE/scenario-<pane>                 how it answers a request, one line per request (the last line stays)
 #   $FAKE/asked-<pane>                    "<time> <nonce>" per handoff request that reached <pane>
