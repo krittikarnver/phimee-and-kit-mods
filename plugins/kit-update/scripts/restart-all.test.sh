@@ -166,14 +166,33 @@ echo "$*" >>"$FAKE/rex-calls"
 opt() { local want=$1; shift; while (($#)); do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
 s=$(opt -s "$@") b=$(opt -b "$@") l=$(opt --label "$@")
 [[ "$1" == --autostart=false ]] && shift
-pane() { [[ -n "$s" && -n "$b" ]] || { echo MISSING >>"$FAKE/rex-calls"; exit 1; }; }
+pane() { # a call on pane $b: exit 3 (block not found) with $FAKE/rex-gone-<b>
+  [[ -n "$s" && -n "$b" ]] || { echo MISSING >>"$FAKE/rex-calls"; exit 1; }
+  [[ ! -f "$FAKE/rex-gone-$b" ]] || exit 3
+}
 case "$1 ${2:-}" in
   "ls --json") cat "$FAKE/rex-sessions" ;;
   "block ls") cat "$FAKE/rex-blocks-$s" 2>/dev/null ;;
   "block call") pane
     case "${!#}" in
       process) cat "$FAKE/rex-proc-$b" 2>/dev/null ;;
+      program_status) [[ ! -f "$FAKE/rex-statusfail-$b" ]] || exit 1
+        cat "$FAKE/rex-status-$b" 2>/dev/null || echo '{"records":[]}' ;;
     esac ;;
+  capture*) pane; cat "$FAKE/screen-$b" 2>/dev/null || echo '❯ ' ;;
+  send-key*) # send-key -s S -b B enter: what send typed goes to the fake Claude or shell in B, as the fake hc's send
+    pane; [[ ! -f "$FAKE/rex-keyfail-$b" ]] || exit 1
+    echo "$b <${!#}>" >>"$FAKE/sent-rex"
+    t=$(cat "$FAKE/typed-$b" 2>/dev/null); rm -f "$FAKE/typed-$b"
+    if [[ "$t" == '[kit-update restart '* ]]; then
+      printf '%s' "$t" >"$FAKE/prompted-$b"
+      n=${t#\[kit-update restart }; n=${n%%]*}; echo "$(cat "$FAKE/now") $n" >>"$FAKE/asked-$b"; "$FAKE/react" "$b" "$n"
+    elif [[ -n "$t" && -f "$FAKE/claude-$b" ]]; then
+      . "$FAKE/lib.sh"; if [[ "$t" == /exit ]]; then fake_exit "$b"; else fake_run "$b" "$t"; fi
+    fi ;;
+  send*) # send -s S -b B TEXT: TEXT waits in the prompt until send-key enter
+    pane; [[ ! -f "$FAKE/rex-sendfail-$b" ]] || exit 1
+    echo "$b ${!#}" >>"$FAKE/sent-rex"; printf '%s' "${!#}" >>"$FAKE/typed-$b" ;;
   run*) # run -s S --focus=false --keep-open --label L -c DIR -- PROGRAM...: Rex starts PROGRAM itself, here it is only recorded
     [[ ! -f "$FAKE/fail-launch" ]] || exit 1
     while (($#)) && [[ "$1" != -- ]]; do shift; done
@@ -831,6 +850,7 @@ fake_exit() { # PANE: its Claude exits (unless no-exit): process and session fil
   a=$(awk -F'\t' -v p="$sh" '$1 == p { print $7 }' "$FAKE/procs")
   fake_kill "$p"; rm -f "$CLAUDE_CONFIG_DIR/sessions/$p.json"
   [[ -f "$FAKE/hget-$1" ]] && hget "$1" live
+  [[ -f "$FAKE/rex-status-$1" ]] && echo '{"records":[]}' >"$FAKE/rex-status-$1"
   if [[ -z "$a" || "$a" == *' -c '* ]]; then fake_kill "$sh"; echo 1 >"$FAKE/dead-$1"
   elif life "$1" vim; then proc_set "$sh" 4 999
   else proc_set "$sh" 4 "$sh"; fi
@@ -847,9 +867,13 @@ wworld() { # [MUX]: a fresh world whose lock and state are token TOK's; the work
   printf 'config\t%s\nsocket\t\nmux\t%s\n' "$CFG" "${1:-hc}" >"$WST"
   T0=$(cat "$FAKE/now")
 }
-wpane() { # PANE PID NAME [ISSUER]: an idle Claude PID in PANE (%N: tmux, else an hc terminal) under shell PID-1, one turn done
+wpane() { # PANE PID NAME [ISSUER]: an idle Claude PID in PANE (%N: tmux, block:*: Rex, up and status done, else an hc
+  # terminal) under shell PID-1, one turn done
   local sh=$(($2 - 1)) mux=hc label="$3 work"
   if [[ "$1" == %* ]]; then mux=tmux label=main:0.${1#%}; fi
+  if [[ "$1" == block:* ]]; then
+    mux=rex label=Work; rm -f "$FAKE/rex-down"; echo '{"records":[{"state":"done"}]}' >"$FAKE/rex-status-$1"
+  fi
   fake_proc "$sh" 1 "$sh" "$2" "ttys$2" -zsh
   fake_proc "$2" "$sh" "$2" "$2" "ttys$2" claude
   fake_session "$2" "S$2" "$3" idle "/x/$3"
@@ -1344,6 +1368,74 @@ rw_bg 0 "$FAKE/fifo"
 await "$FAKE/sleeping" && kill -HUP -"$WP"; kill "$cp" 2>/dev/null; wait "$cp" 2>/dev/null; wait "$WP" 2>/dev/null; rc=$?
 [[ $rc == 0 && -s "$FAKE/argv-t1" && ! -e "$LOCK" ]] && grep -qx 'Summary  restarted: 1 · skipped: 0' "$LOG"
 check "HUP with stdout closed: worker keeps going and finishes the relaunch" $?
+
+# --- restart-worker.sh: Rex panes (the block id names the session too: -s B -b B)
+B=block:rex001
+wworld rex; rm -f "$FAKE/rex-down"
+echo '{"records":[{"id":"sub/1","state":"working"},{"state":"done"}]}' >"$FAKE/rex-status-$B"
+o=$(rex_term "$B"); r1=$?
+touch "$FAKE/rex-gone-$B"; rex_term "$B" >/dev/null; r2=$?; rm "$FAKE/rex-gone-$B"
+touch "$FAKE/rex-down"; rex_term "$B" >/dev/null; r3=$?; rm "$FAKE/rex-down"
+echo '{"records":' >"$FAKE/rex-status-$B"; rex_term "$B" >/dev/null; r4=$?
+[[ "$o $r1 $r2 $r3 $r4" == "done 0 1 2 2" ]]; check "rex_term: live with the root record's state, gone on exit 3, unknown otherwise" $?
+touch "$FAKE/rex-sendfail-$B"
+rex_type "$B" hello; r=$?
+((r != 0)) && ! grep -q '<enter>' "$FAKE/sent-rex" 2>/dev/null; check "rex_type: Enter only after the text went in" $?
+
+wworld rex; wpane "$B" 101 alpha
+rw
+n=$(awk '{ print $2 }' "$FAKE/asked-$B" 2>/dev/null); argv "$B"
+want=$(printf '%s\n' "$B [kit-update restart $n]$REQ" "$B <enter>" "$B /exit" "$B <enter>" \
+  "$B $(relaunch_of alpha alpha-block_rex001)" "$B <enter>")
+[[ -n "$n" && "$(cat "$FAKE/sent-rex")" == "$want" && "${A[*]:0:3}" == 'claude --name alpha' \
+  && "${A[3]}" == "$(cat "$(start_of alpha-block_rex001)")" ]] && restarted 'alpha (rex Work rex001)' \
+  && ! grep -qv -- '^--autostart=false ' "$FAKE/rex-calls" && [[ ! -e "$FAKE/tmux-calls" ]]
+check "rex full restart: request then Enter, handoff, /exit, relaunch typed into its shell, Summary restarted" $?
+
+rst() { echo "echo '{\"records\":[{\"state\":\"$1\"}]}' >\"\$FAKE/rex-status-$B\""; } # STATE: a line that sets B's status
+wworld rex; wpane "$B" 101 alpha; eval "$(rst working)"
+held "rex working: no keys until it is done" "$B" busy "$(rst done)"
+wworld rex; wpane "$B" 101 alpha; eval "$(rst blocked)"
+held "rex blocked: no keys until answered" "$B" 'waiting on a question' "$(rst done)"
+wworld rex; wpane "$B" 101 alpha; echo '❯ half typed' >"$FAKE/screen-$B"
+held "rex half-typed prompt: no keys until empty" "$B" 'prompt not empty or not found' "rm \"\$FAKE/screen-$B\""
+grep -q "^$B \[kit-update restart " "$FAKE/sent-rex" && [[ ! -e "$FAKE/tmux-calls" ]]
+check "rex half-typed prompt: then asked through rex send, never tmux" $?
+
+wworld rex; wpane "$B" 101 alpha; touch "$FAKE/rex-gone-$B"
+rw
+skipped 'alpha (rex Work rex001)' gone && [[ ! -e "$FAKE/sent-rex" ]]; check "rex pane gone (block not found): gone, no keys" $?
+wworld rex; wpane "$B" 101 alpha; touch "$FAKE/rex-down"
+hook '((now == T0 + 20)) && rm "$FAKE/rex-down"'
+rw
+[[ "$(ask_at "$B")" == $((T0 + 20)) ]] && grep -qF 'alpha (rex Work rex001) — waiting: Rex does not answer' "$LOG" \
+  && restarted 'alpha (rex Work rex001)'
+check "Rex does not answer: waits, not gone" $?
+wworld rex; wpane "$B" 101 alpha
+hook "((now == T0 + 30)) && touch \"\$FAKE/rex-gone-$B\""
+rw
+skipped 'alpha (rex Work rex001)' gone && grep -qF 'alpha (rex Work rex001) — gone: its terminal closed after /exit' "$LOG" \
+  && grep -qF "relaunch it yourself: $(relaunch_of alpha alpha-block_rex001)" "$LOG" && ! grep -q "^$B claude --name" "$FAKE/sent-rex"
+check "rex pane closed after /exit: gone, no relaunch keys, command logged" $?
+wworld rex; wpane "$B" 101 alpha
+hook '((now == T0 + 30)) && touch "$FAKE/rex-down"'
+rw
+skipped 'alpha (rex Work rex001)' 'relaunch failed' && grep -qF "relaunch it yourself: $(relaunch_of alpha alpha-block_rex001)" "$LOG" \
+  && ! grep -q "^$B claude --name" "$FAKE/sent-rex"
+check "Rex stops after /exit, shell alive: relaunch failed, command logged" $?
+wworld rex; wpane "$B" 101 alpha; touch "$FAKE/rex-keyfail-$B"
+rw
+skipped 'alpha (rex Work rex001)' 'request not submitted' && [[ "$(wc -l <"$FAKE/sent-rex" | tr -d ' ')" == 1 ]] \
+  && grep -q "^$B \[kit-update restart " "$FAKE/sent-rex"
+check "rex Enter fails: request not submitted, no more keys" $?
+
+wworld rex; wpane "$B" 101 alpha
+hook "cp '$LOCK/owner' '$FAKE/owner-seen'"
+REX_BLOCK=block:w9 KIT_FAKE_REAL_SLEEP=0 sh -c 'echo $$ >"$FAKE/wpid"
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" $$ 1 $$ $$ "??" "Thu Oct  2 07:43:00 2026" "bash restart-worker.sh state.TOK" >>"$FAKE/procs"
+  exec /bin/bash "$1" "$2"' sh "$here/restart-worker.sh" "$WST" >"$FAKE/wout" 2>&1
+[[ "$(cat "$FAKE/owner-seen" 2>/dev/null)" == "TOK $(cat "$FAKE/wpid") block:w9"$'\ncmd bash restart-worker.sh state.TOK' ]]
+check "owner (rex): the worker's REX_BLOCK" $?
 
 ! test -e "$FAKE/real-hc-called"; check "the real hc is never called" $?
 ! test -e "$FAKE/real-rex-called"; check "the real rex is never called" $?

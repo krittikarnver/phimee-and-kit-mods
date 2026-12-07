@@ -275,6 +275,25 @@ hc_term() {
   esac
 }
 
+# Rex pane B (its block id names its session too) as Rex sees it (block call program_status): 0 while the block is
+# there, the state of Claude's own status report on stdout (the root record, the one without an id; empty when it has
+# none); 1 when it is gone (no such block); 2 when that is unknown (no server, another error, or an answer that does not
+# read), which is no proof that it is gone.
+rex_term() {
+  local j
+  j=$(rex_call block call -s "$1" -b "$1" program_status 2>/dev/null)
+  case $? in
+    0) ;;
+    3) return 1 ;;
+    *) return 2 ;;
+  esac
+  jq -er '[.records[] | select(.id == null)][0].state // ""' <<<"$j" 2>/dev/null || return 2
+}
+
+# Type TEXT into Rex pane B, then Enter only once the text went in: Enter alone would send whatever the prompt holds.
+# Replies are dropped; the status is the first failure.
+rex_type() { rex_call send -s "$1" -b "$1" "$2" >/dev/null && rex_call send-key -s "$1" -b "$1" enter >/dev/null; }
+
 # Run CMD in its own process group, so Ctrl-C or HUP sent to the worker's pane
 # can't cut it halfway (then nobody knows whether its keys arrived). Its stderr goes
 # to $LOG; its stdout (hc's reply) nowhere. Returns CMD's exit status. Job
